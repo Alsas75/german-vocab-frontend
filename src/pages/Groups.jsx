@@ -1,10 +1,11 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api } from '../lib/api'
 import { useAuth } from '../hooks/useAuth'
+import WordsDrawer from '../components/WordsDrawer'
 import './Groups.css'
 
-export default function Groups() {
+export default function Groups({ theme, toggleTheme }) {
   const { user, signOut } = useAuth()
   const navigate = useNavigate()
   const [groups, setGroups] = useState([])
@@ -12,8 +13,21 @@ export default function Groups() {
   const [error, setError] = useState('')
   const [newGroupName, setNewGroupName] = useState('')
   const [creating, setCreating] = useState(false)
+  const [openMenu, setOpenMenu] = useState(null)
+  const [drawer, setDrawer] = useState(null) // { groupId, groupName }
+  const menuRef = useRef(null)
 
   useEffect(() => { loadGroups() }, [])
+
+  useEffect(() => {
+    function handleClick(e) {
+      if (menuRef.current && !menuRef.current.contains(e.target)) {
+        setOpenMenu(null)
+      }
+    }
+    document.addEventListener('mousedown', handleClick)
+    return () => document.removeEventListener('mousedown', handleClick)
+  }, [])
 
   async function loadGroups() {
     setLoading(true)
@@ -43,9 +57,20 @@ export default function Groups() {
   }
 
   async function handleDelete(id, name) {
-    if (!confirm(`Удалить группу "${name}"?`)) return
+    if (!confirm(`Удалить группу "${name}" и все её слова?`)) return
     try {
       await api.deleteGroup(id)
+      await loadGroups()
+    } catch (e) {
+      setError(e.message)
+    }
+  }
+
+  async function handleRenameGroup(group) {
+    const newName = prompt('Новое название группы:', group.name)
+    if (!newName || newName === group.name) return
+    try {
+      await api.updateGroup(group.id, newName)
       await loadGroups()
     } catch (e) {
       setError(e.message)
@@ -62,6 +87,13 @@ export default function Groups() {
         </div>
         <div className="groups-user">
           <span className="user-email">{user?.email}</span>
+          <button
+            className="theme-toggle"
+            onClick={toggleTheme}
+            title={theme === 'dark' ? 'Светлая тема' : 'Тёмная тема'}
+          >
+            {theme === 'dark' ? '☀️' : '🌙'}
+          </button>
           <button onClick={signOut} className="btn-signout">Выйти</button>
         </div>
       </header>
@@ -85,9 +117,7 @@ export default function Groups() {
         {error && <div className="groups-error">{error}</div>}
 
         {loading ? (
-          <div className="groups-loading">
-            <div className="spinner" />
-          </div>
+          <div className="groups-loading"><div className="spinner" /></div>
         ) : groups.length === 0 ? (
           <div className="groups-empty">
             <div className="empty-icon">📚</div>
@@ -96,7 +126,13 @@ export default function Groups() {
         ) : (
           <div className="groups-grid">
             {groups.map(group => (
-              <div key={group.id} className={`group-card ${group.is_system ? 'group-card--system' : ''}`}>
+              <div
+                key={group.id}
+                className={`group-card ${group.is_system ? 'group-card--system' : ''}`}
+                onClick={() => navigate(`/study/${group.id}`, {
+                  state: { groupName: group.name, isDifficult: group.is_system }
+                })}
+              >
                 <div className="group-card-icon">
                   {group.is_system ? '⚠️' : '📁'}
                 </div>
@@ -104,23 +140,47 @@ export default function Groups() {
                   <h3 className="group-card-name">{group.name}</h3>
                   <p className="group-card-count">{group.word_count} слов</p>
                 </div>
-                <div className="group-card-actions">
+
+                {/* ⋮ меню */}
+                <div
+                  className="group-menu-wrap"
+                  ref={openMenu === group.id ? menuRef : null}
+                  onClick={e => e.stopPropagation()}
+                >
                   <button
-                    className="btn-study"
-                    onClick={() => navigate(`/study/${group.id}`, { state: { groupName: group.name, isDifficult: group.is_system } })}
+                    className="btn-dots"
+                    onClick={() => setOpenMenu(openMenu === group.id ? null : group.id)}
                   >
-                    Учить
+                    ⋮
                   </button>
-                  <button
-                    className="btn-import"
-                    onClick={() => navigate(`/import/${group.id}`, { state: { groupName: group.name } })}
-                  >
-                    Импорт
-                  </button>
-                  {!group.is_system && (
-                    <button className="btn-delete" onClick={() => handleDelete(group.id, group.name)}>
-                      ✕
-                    </button>
+                  {openMenu === group.id && (
+                    <div className="group-menu">
+                      <button onClick={() => {
+                        setOpenMenu(null)
+                        setDrawer({ groupId: group.id, groupName: group.name })
+                      }}>
+                        📝 Слова
+                      </button>
+                      <button onClick={() => {
+                        setOpenMenu(null)
+                        navigate(`/import/${group.id}`, { state: { groupName: group.name } })
+                      }}>
+                        ⬆️ Импорт
+                      </button>
+                      {!group.is_system && (
+                        <>
+                          <button onClick={() => { setOpenMenu(null); handleRenameGroup(group) }}>
+                            ✏️ Переименовать
+                          </button>
+                          <button
+                            className="menu-delete"
+                            onClick={() => { setOpenMenu(null); handleDelete(group.id, group.name) }}
+                          >
+                            🗑 Удалить
+                          </button>
+                        </>
+                      )}
+                    </div>
                   )}
                 </div>
               </div>
@@ -128,6 +188,15 @@ export default function Groups() {
           </div>
         )}
       </main>
+
+      {/* Боковая панель со словами */}
+      {drawer && (
+        <WordsDrawer
+          groupId={drawer.groupId}
+          groupName={drawer.groupName}
+          onClose={() => { setDrawer(null); loadGroups() }}
+        />
+      )}
     </div>
   )
 }
